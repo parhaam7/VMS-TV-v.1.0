@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -273,8 +275,15 @@ private fun ColumnScope.OverviewScreen(
             TableHeaderCell("LAST EVENT", Modifier.weight(1.0f), TextAlign.End)
         }
 
-        // Rows
+        // Rows (auto-scroll to top whenever a new report arrives)
+        val overviewListState = rememberLazyListState()
+        LaunchedEffect(state.latestArrivedId) {
+            if (state.latestArrivedId != null) {
+                overviewListState.animateScrollToItem(0)
+            }
+        }
         LazyColumn(
+            state = overviewListState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -727,7 +736,15 @@ private fun ColumnScope.DrilldownScreen(
                 )
             }
         } else {
+            val feedListState = rememberLazyListState()
+            val topEventId = visibleEvents.firstOrNull()?.id
+            LaunchedEffect(topEventId) {
+                if (topEventId != null) {
+                    feedListState.animateScrollToItem(0)
+                }
+            }
             LazyColumn(
+                state = feedListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

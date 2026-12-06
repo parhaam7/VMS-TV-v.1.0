@@ -4,6 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,12 +41,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SansFontFamily
@@ -75,6 +82,12 @@ fun SetTimeDialog(
     val durationMin = PlaybackEngine.computeDurationMinutes(fromTime, toTime)
     val isValid = durationMin > 0
     val shakeX = remember { Animatable(0f) }
+    val applyFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { applyFocusRequester.requestFocus() }
+    }
 
     LaunchedEffect(errorShakeCount) {
         if (errorShakeCount > 0) {
@@ -84,23 +97,37 @@ fun SetTimeDialog(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.76f))
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 940.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(VmsColors.SurfaceLow)
-                .border(1.dp, VmsColors.Outline, RoundedCornerShape(24.dp))
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.76f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
                 .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentAlignment = Alignment.Center,
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 940.dp)
+                    .focusGroup()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(VmsColors.SurfaceLow)
+                    .border(1.dp, VmsColors.Outline, RoundedCornerShape(24.dp))
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -430,6 +457,7 @@ fun SetTimeDialog(
                     Box(
                         modifier = Modifier
                             .height(44.dp)
+                            .focusRequester(applyFocusRequester)
                             .tvFocusable(
                                 cornerRadius = 12.dp,
                                 style = TvFocusStyle.Standard,
@@ -458,6 +486,7 @@ fun SetTimeDialog(
                 }
             }
         }
+    }
     }
 }
 

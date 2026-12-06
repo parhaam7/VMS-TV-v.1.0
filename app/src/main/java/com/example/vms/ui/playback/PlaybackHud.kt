@@ -2,12 +2,15 @@ package com.example.vms.ui.playback
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,6 +57,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SansFontFamily
 import com.example.ui.theme.VmsColors
@@ -92,38 +100,71 @@ fun PlaybackHud(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Floating Speed Menu
+        // Floating Speed Menu (isolated modal window so underlying controls cannot be clicked/focused)
         if (state.speedMenuOpen) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(VmsColors.SurfaceLow.copy(alpha = 0.96f))
-                    .border(1.dp, VmsColors.Outline, RoundedCornerShape(14.dp))
-                    .padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            val activeRateRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(50)
+                runCatching { activeRateRequester.requestFocus() }
+            }
+            Dialog(
+                onDismissRequest = onToggleSpeedMenu,
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = true,
+                ),
             ) {
-                PlaybackData.PLAYBACK_RATES.forEach { rate ->
-                    val selected = abs(state.playbackRate - rate) < 0.001
-                    Box(
-                        modifier = Modifier
-                            .tvFocusable(
-                                cornerRadius = 10.dp,
-                                style = TvFocusStyle.Subtle,
-                                tag = "playback_speed_${rate}",
-                                onFocusedChange = { onHudFocusChanged(it, "Speed ${PlaybackEngine.formatRateLabel(rate)}") },
-                                onClick = { onSelectRate(rate) },
-                            )
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) VmsColors.Primary else VmsColors.SurfaceContainer)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = PlaybackEngine.formatRateLabel(rate),
-                            color = if (selected) Color.White else VmsColors.OnSurface,
-                            fontFamily = MonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onToggleSpeedMenu,
                         )
+                        .padding(bottom = 128.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(VmsColors.SurfaceLow.copy(alpha = 0.98f))
+                            .border(1.dp, VmsColors.Outline, RoundedCornerShape(14.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PlaybackData.PLAYBACK_RATES.forEach { rate ->
+                            val selected = abs(state.playbackRate - rate) < 0.001
+                            Box(
+                                modifier = Modifier
+                                    .then(if (selected) Modifier.focusRequester(activeRateRequester) else Modifier)
+                                    .tvFocusable(
+                                        cornerRadius = 10.dp,
+                                        style = TvFocusStyle.Standard,
+                                        tag = "playback_speed_${rate}",
+                                        onFocusedChange = { onHudFocusChanged(it, "Speed ${PlaybackEngine.formatRateLabel(rate)}") },
+                                        onClick = { onSelectRate(rate) },
+                                    )
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) VmsColors.Primary else VmsColors.SurfaceContainer)
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                            ) {
+                                Text(
+                                    text = PlaybackEngine.formatRateLabel(rate),
+                                    color = if (selected) Color.White else VmsColors.OnSurface,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
                     }
                 }
             }

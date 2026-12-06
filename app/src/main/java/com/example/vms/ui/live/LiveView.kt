@@ -6,34 +6,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ControlCamera
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MenuOpen
-import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.SaveAs
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -44,7 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -56,11 +45,9 @@ import com.example.ui.theme.SansFontFamily
 import com.example.ui.theme.VmsColors
 import com.example.vms.LiveUiState
 import com.example.vms.VmsViewModel
-import com.example.vms.live.LiveData
 import com.example.vms.live.LiveEngine
 import com.example.vms.live.LiveFormation
 import com.example.vms.live.LivePanelView
-import com.example.vms.live.StreamQuality
 import com.example.vms.ui.common.TvFocusStyle
 import com.example.vms.ui.common.VmsToastPill
 import com.example.vms.ui.common.tvFocusable
@@ -73,12 +60,6 @@ fun LiveView(
     modifier: Modifier = Modifier,
 ) {
     val formation = remember(state.formationId) { LiveEngine.getFormation(state.formationId) }
-    val activeLayout = remember(state.layouts, state.activeLayoutId) {
-        state.layouts.firstOrNull { it.id == state.activeLayoutId }
-    }
-    val isDirty = remember(activeLayout, state.formationId, state.slots) {
-        LiveEngine.isLayoutDirty(activeLayout, state.formationId, state.slots)
-    }
     val unreadAiCount = remember(state.aiEvents) { state.aiEvents.count { !it.read } }
     val camerasById = remember(state.cameras) { state.cameras.associateBy { it.id } }
 
@@ -152,7 +133,7 @@ fun LiveView(
                             }
                         }
 
-                        // Center: Active Layout Pill or Schedule Stop Pill
+                        // Center: Schedule Stop Pill (when a schedule is running)
                         val runningSchedule = state.schedules.firstOrNull { it.id == state.activeScheduleId }
                         if (runningSchedule != null) {
                             Row(
@@ -182,60 +163,6 @@ fun LiveView(
                                     fontFamily = DisplayFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 13.sp,
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .tvFocusable(
-                                        cornerRadius = 999.dp,
-                                        style = TvFocusStyle.Standard,
-                                        tag = "live_layout_dropdown_button",
-                                        onClick = { vm.toggleLiveLayoutMenu() },
-                                    )
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(VmsColors.SurfaceContainer)
-                                    .border(1.dp, VmsColors.OutlineVariant, RoundedCornerShape(999.dp))
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                            ) {
-                                Text(
-                                    text = activeLayout?.name ?: "Custom Layout",
-                                    color = VmsColors.OnSurface,
-                                    fontFamily = DisplayFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(VmsColors.SurfaceHighest)
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = formation.label,
-                                        color = VmsColors.OnSurfaceVariant,
-                                        fontFamily = MonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                    )
-                                }
-                                if (isDirty) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(VmsColors.Warning),
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Wall formation options",
-                                    tint = VmsColors.OnSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -415,29 +342,6 @@ fun LiveView(
                 }
             }
 
-            // Layout Dropdown Popover (308dp wide)
-            if (state.layoutMenuOpen) {
-                LayoutOptionsPopover(
-                    currentFormationId = state.formationId,
-                    activeLayoutName = activeLayout?.name,
-                    isDirty = isDirty,
-                    showDetails = state.showDetails,
-                    streamQuality = state.streamQuality,
-                    onSelectFormation = vm::changeLiveFormation,
-                    onToggleDetails = vm::toggleLiveShowDetails,
-                    onToggleQuality = vm::toggleLiveStreamQuality,
-                    onSaveChanges = vm::saveChangesToActiveLayout,
-                    onSaveAsNew = vm::saveAsNewLiveLayout,
-                    onRevert = vm::revertActiveLayout,
-                    onCloseAll = vm::closeAllLiveCameras,
-                    onDismiss = { vm.toggleLiveLayoutMenu(false) },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 68.dp)
-                        .zIndex(40f),
-                )
-            }
-
             // Toast Pill
             if (state.toast != null) {
                 VmsToastPill(
@@ -495,251 +399,6 @@ private fun LiveFormationGrid(
                 placeable.placeRelative(x, y)
             }
         }
-    }
-}
-
-@Composable
-private fun LayoutOptionsPopover(
-    currentFormationId: String,
-    activeLayoutName: String?,
-    isDirty: Boolean,
-    showDetails: Boolean,
-    streamQuality: StreamQuality,
-    onSelectFormation: (String) -> Unit,
-    onToggleDetails: () -> Unit,
-    onToggleQuality: () -> Unit,
-    onSaveChanges: () -> Unit,
-    onSaveAsNew: () -> Unit,
-    onRevert: () -> Unit,
-    onCloseAll: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .width(308.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(VmsColors.SurfaceLow)
-            .border(1.dp, VmsColors.Outline, RoundedCornerShape(18.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "WALL FORMATION",
-                color = VmsColors.OnSurfaceVariant,
-                fontFamily = MonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 10.sp,
-                letterSpacing = 0.8.sp,
-            )
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .tvFocusable(
-                        cornerRadius = 8.dp,
-                        style = TvFocusStyle.Subtle,
-                        tag = "live_popover_close",
-                        onClick = onDismiss,
-                    )
-                    .clip(RoundedCornerShape(8.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Close, "Close menu", tint = VmsColors.OnSurfaceVariant, modifier = Modifier.size(16.dp))
-            }
-        }
-
-        // 3x3 grid of the 9 formations
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LiveData.LIVE_FORMATIONS.chunked(3).forEach { rowItems ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    rowItems.forEach { form ->
-                        val selected = form.id == currentFormationId
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .tvFocusable(
-                                    cornerRadius = 11.dp,
-                                    style = TvFocusStyle.Subtle,
-                                    tag = "live_form_${form.id}",
-                                    onClick = { onSelectFormation(form.id) },
-                                )
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(
-                                    if (selected) VmsColors.PrimaryContainer else VmsColors.SurfaceContainer,
-                                )
-                                .border(
-                                    1.dp,
-                                    if (selected) VmsColors.Primary else VmsColors.OutlineVariant,
-                                    RoundedCornerShape(11.dp),
-                                )
-                                .padding(vertical = 8.dp, horizontal = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = form.label,
-                                color = if (selected) VmsColors.OnPrimaryContainer else VmsColors.OnSurface,
-                                fontFamily = MonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider(color = VmsColors.OutlineVariant)
-
-        // Show camera HUD details toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .tvFocusable(
-                    cornerRadius = 10.dp,
-                    style = TvFocusStyle.Subtle,
-                    tag = "live_toggle_details",
-                    onClick = onToggleDetails,
-                )
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Show camera HUD details",
-                color = VmsColors.OnSurface,
-                fontFamily = SansFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-            )
-            Switch(
-                checked = showDetails,
-                onCheckedChange = { onToggleDetails() },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = VmsColors.Primary,
-                    uncheckedTrackColor = VmsColors.SurfaceHighest,
-                ),
-            )
-        }
-
-        // Stream quality toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .tvFocusable(
-                    cornerRadius = 10.dp,
-                    style = TvFocusStyle.Subtle,
-                    tag = "live_toggle_quality",
-                    onClick = onToggleQuality,
-                )
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "Live stream quality",
-                color = VmsColors.OnSurface,
-                fontFamily = SansFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(VmsColors.SurfaceHigh)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = streamQuality.label,
-                    color = VmsColors.PrimaryBright,
-                    fontFamily = MonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                )
-            }
-        }
-
-        HorizontalDivider(color = VmsColors.OutlineVariant)
-
-        if (isDirty && activeLayoutName != null) {
-            PopoverActionRow(
-                icon = Icons.Rounded.Save,
-                label = "Save changes to $activeLayoutName",
-                tag = "live_popover_save",
-                onClick = onSaveChanges,
-            )
-        }
-        PopoverActionRow(
-            icon = Icons.Rounded.SaveAs,
-            label = "Save as new layout",
-            tag = "live_popover_save_new",
-            onClick = onSaveAsNew,
-        )
-        if (isDirty && activeLayoutName != null) {
-            PopoverActionRow(
-                icon = Icons.Rounded.Restore,
-                label = "Revert modifications",
-                tag = "live_popover_revert",
-                onClick = onRevert,
-            )
-        }
-        PopoverActionRow(
-            icon = Icons.Rounded.Close,
-            label = "Close all cameras",
-            tag = "live_popover_close_all",
-            danger = true,
-            onClick = onCloseAll,
-        )
-    }
-}
-
-@Composable
-private fun PopoverActionRow(
-    icon: ImageVector,
-    label: String,
-    tag: String,
-    danger: Boolean = false,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .tvFocusable(
-                cornerRadius = 10.dp,
-                style = TvFocusStyle.Subtle,
-                tag = tag,
-                onClick = onClick,
-            )
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (danger) VmsColors.PrimaryContainer.copy(alpha = 0.45f) else VmsColors.SurfaceContainer)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (danger) VmsColors.PrimaryBright else VmsColors.OnSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = label,
-            color = if (danger) VmsColors.OnPrimaryContainer else VmsColors.OnSurface,
-            fontFamily = SansFontFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

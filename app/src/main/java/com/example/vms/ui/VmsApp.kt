@@ -57,28 +57,30 @@ fun VmsApp(
                 if (!state.isAuthenticated || event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
+                val playbackModalOpen = state.activeScreen == VmsScreen.Playback &&
+                    (state.playback.timeDialogOpen || state.playback.speedMenuOpen)
                 when (event.key) {
                     Key.MediaPlayPause -> {
-                        if (state.activeScreen == VmsScreen.Playback) {
+                        if (state.activeScreen == VmsScreen.Playback && !playbackModalOpen) {
                             vm.togglePlaybackPlayPause()
                             true
                         } else false
                     }
                     Key.MediaRewind -> {
-                        if (state.activeScreen == VmsScreen.Playback) {
+                        if (state.activeScreen == VmsScreen.Playback && !playbackModalOpen) {
                             vm.seekPlaybackBy(-10.0)
                             true
                         } else false
                     }
                     Key.MediaFastForward -> {
-                        if (state.activeScreen == VmsScreen.Playback) {
+                        if (state.activeScreen == VmsScreen.Playback && !playbackModalOpen) {
                             vm.seekPlaybackBy(30.0)
                             true
                         } else false
                     }
                     Key.Escape -> vm.handleBack()
                     else -> {
-                        if (state.activeScreen == VmsScreen.Playback) {
+                        if (state.activeScreen == VmsScreen.Playback && !playbackModalOpen) {
                             vm.pokePlaybackHud()
                         }
                         false

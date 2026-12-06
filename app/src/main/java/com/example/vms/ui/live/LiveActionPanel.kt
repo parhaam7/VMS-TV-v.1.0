@@ -409,98 +409,28 @@ private fun ColumnScope.SourcesView(
         }
     } else {
         // Cameras list
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (state.pendingAssignSlotIdx != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(VmsColors.PrimaryContainer.copy(alpha = 0.55f))
-                        .border(1.dp, VmsColors.Primary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = "Assigning to Slot ${state.pendingAssignSlotIdx + 1} · Pick a camera",
-                        color = VmsColors.OnPrimaryContainer,
-                        fontFamily = SansFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
-                    )
-                }
+        if (state.pendingAssignSlotIdx != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(VmsColors.PrimaryContainer.copy(alpha = 0.55f))
+                    .border(1.dp, VmsColors.Primary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = "Assigning to Slot ${state.pendingAssignSlotIdx + 1} · Pick a camera",
+                    color = VmsColors.OnPrimaryContainer,
+                    fontFamily = SansFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                )
             }
-
-            VmsTvInputBox(
-                value = state.cameraSearch,
-                onValueChange = onCameraSearchChange,
-                placeholder = "Search cameras or zones…",
-                tag = "live_camera_search",
-                height = 40.dp,
-                cornerRadius = 11.dp,
-                leading = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = VmsColors.OnSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CameraFilter.entries.forEach { filter ->
-                    val selected = state.cameraFilter == filter
-                    Box(
-                        modifier = Modifier
-                            .tvFocusable(
-                                cornerRadius = 99.dp,
-                                style = TvFocusStyle.Subtle,
-                                tag = "live_cam_filter_${filter.name.lowercase(Locale.US)}",
-                                onClick = { onCameraFilterChange(filter) },
-                            )
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (selected) VmsColors.Primary else VmsColors.SurfaceContainer)
-                            .border(
-                                1.dp,
-                                if (selected) VmsColors.PrimaryBright else VmsColors.OutlineVariant,
-                                RoundedCornerShape(99.dp),
-                            )
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = filter.label,
-                            color = if (selected) Color.White else VmsColors.OnSurfaceVariant,
-                            fontFamily = SansFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
-            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        val filteredCameras = remember(state.cameras, state.cameraSearch, state.cameraFilter) {
-            val q = state.cameraSearch.trim().lowercase(Locale.US)
-            state.cameras.filter { cam ->
-                val matchesFilter = when (state.cameraFilter) {
-                    CameraFilter.All -> true
-                    CameraFilter.Favourites -> cam.favourite
-                    CameraFilter.Recent -> cam.recent
-                }
-                val matchesQuery = q.isEmpty() ||
-                    cam.name.lowercase(Locale.US).contains(q) ||
-                    cam.zone.lowercase(Locale.US).contains(q) ||
-                    cam.directory.lowercase(Locale.US).contains(q)
-                matchesFilter && matchesQuery
-            }
-        }
+        val filteredCameras = state.cameras
 
         val activeIds = remember(state.slots) { state.slots.filterNotNull().toSet() }
 
