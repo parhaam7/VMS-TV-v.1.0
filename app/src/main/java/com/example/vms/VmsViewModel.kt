@@ -19,6 +19,7 @@ import com.example.vms.live.PtzState
 import com.example.vms.live.PtzSubTab
 import com.example.vms.live.PtzTour
 import com.example.vms.live.StreamQuality
+import com.example.vms.network.ZagrosHttpClient
 import com.example.vms.playback.CameraTreeNode
 import com.example.vms.playback.ExportPhase
 import com.example.vms.playback.PlaybackData
@@ -79,7 +80,7 @@ data class LiveUiState(
         LiveEngine.getFormation(LiveData.INITIAL_LIVE_LAYOUTS.first().formationId),
     ),
     val showDetails: Boolean = true,
-    val streamQuality: StreamQuality = StreamQuality.Main,
+    val streamQuality: StreamQuality = StreamQuality.Sub,
     val panelOpen: Boolean = true,
     val panelView: LivePanelView = LivePanelView.Sources,
     val sourceTab: LiveSourceTab = LiveSourceTab.Layouts,
@@ -95,10 +96,13 @@ data class LiveUiState(
     val activeScheduleStepIdx: Int = 0,
     val layoutMenuOpen: Boolean = false,
     val soloSlotIdx: Int? = null,
+    val soloAudioEnabled: Boolean = false,
+    val soloFitMode: Boolean = true,
     val fullscreen: Boolean = false,
     val pingSlotIdx: Int? = null,
     val snapshotFlash: Boolean = false,
     val liveClock: String = LiveEngine.formatLiveClock(),
+    val liveSoloDateTime: String = LiveEngine.formatSoloDateTime(),
     val bandwidthTick: Int = 0,
     val toast: String? = null,
     val pendingAssignSlotIdx: Int? = null,
@@ -334,14 +338,48 @@ class VmsViewModel : ViewModel() {
         viewModelScope.launch {
             while (true) {
                 delay(1000L)
+                val nowMs = System.currentTimeMillis()
                 _state.update {
                     it.copy(
                         live = it.live.copy(
-                            liveClock = LiveEngine.formatLiveClock(),
+                            liveClock = LiveEngine.formatLiveClock(nowMs),
+                            liveSoloDateTime = LiveEngine.formatSoloDateTime(nowMs),
                             bandwidthTick = it.live.bandwidthTick + 1,
                         ),
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Runtime Online Status Sync (M-DIS Section 3.2):
+     * Polls `GET https://zagros.prod.didenegar.local/api/streams` so cameras such as dn-93, dn-97,
+     * and recovered upstream feeds dynamically update their online status on the Live page.
+     */
+    fun syncZagrosStreamsStatus(context: Context) {
+        viewModelScope.launch {
+            val onlineUuids = ZagrosHttpClient.fetchOnlineStreamUuids(context) ?: return@launch
+            _state.update { st ->
+                val updatedCameras = st.live.cameras.map { cam ->
+                    if (!cam.isLiveStream) {
+                        cam
+                    } else {
+                        val mainOnline = cam.streamId != null && cam.streamId in onlineUuids
+                        val subOnline = cam.subStreamId != null && cam.subStreamId in onlineUuids
+                        val nowOnline = mainOnline || subOnline
+                        if (cam.online == nowOnline) {
+                            cam
+                        } else {
+                            cam.copy(
+                                online = nowOnline,
+                                baseMbps = if (nowOnline && cam.baseMbps <= 0.0) 3.1 else if (!nowOnline) 0.0 else cam.baseMbps,
+                                fps = if (nowOnline && cam.fps == 0) 25 else if (!nowOnline) 0 else cam.fps,
+                            )
+                        }
+                    }
+                }
+                st.copy(live = st.live.copy(cameras = updatedCameras))
             }
         }
     }
@@ -569,10 +607,25 @@ class VmsViewModel : ViewModel() {
             st.copy(
                 live = st.live.copy(
                     soloSlotIdx = if (entering) slotIdx else null,
+                    soloAudioEnabled = false,
                     fullscreen = entering,
                     layoutMenuOpen = false,
                 ),
             )
+        }
+    }
+
+    fun toggleSoloAudio() {
+        _state.update { st ->
+            st.copy(live = st.live.copy(soloAudioEnabled = !st.live.soloAudioEnabled))
+        }
+        val enabled = _state.value.live.soloAudioEnabled
+        showLiveToast(if (enabled) "Solo AAC audio unmuted" else "Solo audio muted")
+    }
+
+    fun toggleSoloFitMode() {
+        _state.update { st ->
+            st.copy(live = st.live.copy(soloFitMode = !st.live.soloFitMode))
         }
     }
 
@@ -583,6 +636,7 @@ class VmsViewModel : ViewModel() {
                 live = st.live.copy(
                     fullscreen = next,
                     soloSlotIdx = if (!next) null else st.live.soloSlotIdx,
+                    soloAudioEnabled = if (!next) false else st.live.soloAudioEnabled,
                     layoutMenuOpen = false,
                 ),
             )

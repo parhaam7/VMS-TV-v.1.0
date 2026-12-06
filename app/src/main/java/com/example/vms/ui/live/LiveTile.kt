@@ -1,6 +1,5 @@
 package com.example.vms.ui.live
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,13 +19,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,17 +38,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SansFontFamily
@@ -57,28 +58,13 @@ import com.example.vms.live.LiveCamera
 import com.example.vms.live.LiveEngine
 import com.example.vms.live.PtzState
 import com.example.vms.live.StreamQuality
+import com.example.vms.network.StreamConnectionState
+import com.example.vms.network.StreamTelemetry
+import com.example.vms.network.ZagrosHttpClient
+import com.example.vms.network.ZagrosLiveVideoSurface
 import com.example.vms.ui.common.TvFocusStyle
 import com.example.vms.ui.common.tvFocusable
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-
-private enum class RemoteStreamStatus {
-    Connecting,
-    Live,
-    Offline,
-}
-
-private val ZagrosHttpClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(2500, TimeUnit.MILLISECONDS)
-        .build()
-}
 
 @Composable
 fun LiveTile(
@@ -90,13 +76,18 @@ fun LiveTile(
     snapshotFlash: Boolean,
     streamQuality: StreamQuality,
     liveClock: String,
+    liveSoloDateTime: String,
     bandwidthTick: Int,
     ptzState: PtzState?,
+    soloAudioEnabled: Boolean,
+    soloFitMode: Boolean,
+    onToggleSoloAudio: () -> Unit,
+    onToggleSoloFitMode: () -> Unit,
     onClickSlot: () -> Unit,
     onRemoveSlot: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(if (isSolo) 0.dp else 16.dp)
     var isTileFocused by remember { mutableStateOf(false) }
 
     if (camera == null) {
@@ -156,55 +147,22 @@ fun LiveTile(
         return
     }
 
-    // Remote Zagros stream state machine (mirrors Go2RtcVideo from HTML)
-    var remoteBitmap by remember(camera.id) { mutableStateOf<ImageBitmap?>(null) }
-    var remoteStatus by remember(camera.id, camera.online) {
+    val context = LocalContext.current
+    val effectiveQuality = if (isSolo || camera.subStreamId == null) StreamQuality.Main else streamQuality
+
+    // Media3 live telemetry state (RTSP → fMP4 HLS → HTTP fMP4 → JPEG poster fallback)
+    var streamTelemetry by remember(camera.id, isSolo, effectiveQuality) {
         mutableStateOf(
-            if (!camera.online) RemoteStreamStatus.Offline
-            else if (camera.isLiveStream) RemoteStreamStatus.Connecting
-            else RemoteStreamStatus.Live,
+            StreamTelemetry(
+                state = if (camera.isLiveStream) {
+                    StreamConnectionState.CONNECTING
+                } else if (camera.online) {
+                    StreamConnectionState.LIVE_RTSP
+                } else {
+                    StreamConnectionState.OFFLINE
+                },
+            ),
         )
-    }
-
-    LaunchedEffect(camera.id, camera.online, streamQuality) {
-        if (!camera.isLiveStream || !camera.online || camera.imageUrl == null) {
-            return@LaunchedEffect
-        }
-        remoteStatus = RemoteStreamStatus.Connecting
-        val streamId = if (streamQuality == StreamQuality.Sub && camera.subStreamId != null) {
-            camera.subStreamId
-        } else {
-            camera.streamId
-        }
-        val frameUrl = if (camera.streamBase != null && streamId != null) {
-            "${camera.streamBase}/api/frame.jpeg?src=$streamId"
-        } else {
-            camera.imageUrl
-        }
-
-        while (true) {
-            val bmp = withContext(Dispatchers.IO) {
-                runCatching {
-                    val req = Request.Builder().url(frameUrl).build()
-                    ZagrosHttpClient.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val bytes = resp.body?.bytes()
-                            if (bytes != null && bytes.isNotEmpty()) {
-                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                            } else null
-                        } else null
-                    }
-                }.getOrNull()
-            }
-            if (bmp != null) {
-                remoteBitmap = bmp
-                remoteStatus = RemoteStreamStatus.Live
-                delay(400L)
-            } else {
-                remoteStatus = RemoteStreamStatus.Offline
-                delay(8000L)
-            }
-        }
     }
 
     val ptzZoom by animateFloatAsState(
@@ -223,8 +181,23 @@ fun LiveTile(
         label = "ptz_tilt",
     )
 
-    val mbps = remember(camera.id, bandwidthTick, streamQuality) {
-        LiveEngine.computeCameraMbps(camera, bandwidthTick, streamQuality)
+    val displayMbps = remember(camera.id, bandwidthTick, effectiveQuality, streamTelemetry.estimatedMbps) {
+        streamTelemetry.estimatedMbps ?: LiveEngine.computeCameraMbps(camera, bandwidthTick, effectiveQuality)
+    }
+
+    val displayResolution = remember(
+        camera.resolution,
+        isSolo,
+        effectiveQuality,
+        streamTelemetry.videoWidth,
+        streamTelemetry.videoHeight,
+    ) {
+        LiveEngine.formatResolutionFromSize(streamTelemetry.videoWidth, streamTelemetry.videoHeight, isSolo)
+            ?: if (isSolo) {
+                camera.resolution
+            } else {
+                LiveEngine.formatCompactResolution(camera.resolution)
+            }
     }
 
     val borderColor = when {
@@ -236,15 +209,19 @@ fun LiveTile(
         modifier = modifier
             .fillMaxSize()
             .tvFocusable(
-                cornerRadius = 16.dp,
+                cornerRadius = if (isSolo) 0.dp else 16.dp,
                 style = TvFocusStyle.Tile,
                 tag = "live_slot_${slotIdx}_${camera.id}",
                 onFocusedChange = { isTileFocused = it },
                 onClick = onClickSlot,
             )
             .clip(shape)
-            .background(Color.Black)
-            .border(if (isPinged) 2.5.dp else 1.dp, borderColor, shape),
+            .background(VmsColors.SurfaceLowest)
+            .border(
+                width = if (isSolo) 0.dp else if (isPinged) 2.5.dp else 1.dp,
+                color = if (isSolo) Color.Transparent else borderColor,
+                shape = shape,
+            ),
     ) {
         // Video / Image Surface
         if (camera.localDrawableRes != null) {
@@ -262,28 +239,50 @@ fun LiveTile(
                         alpha = if (camera.online) 1f else 0.25f
                     },
             )
-        } else if (remoteBitmap != null) {
-            Image(
-                bitmap = remoteBitmap!!,
-                contentDescription = camera.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            // Subtle dark surveillance backdrop while connecting or offline
+        } else if (camera.isLiveStream) {
+            // Subtle surveillance backdrop beneath poster & video surface
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(Color(0xFF181920), Color(0xFF0A0A0D)),
+                            colors = listOf(Color(0xFF181920), VmsColors.SurfaceLowest),
                         ),
                     ),
             )
+
+            // Tier 4 Poster / Offline JPEG Snapshot via Coil (backed by corporate CA OkHttpClient)
+            val posterUrl = remember(camera.id, effectiveQuality, isSolo) {
+                camera.resolveSnapshotUrl(effectiveQuality, isSolo)
+            }
+            if (posterUrl != null && !streamTelemetry.firstFrameRendered) {
+                val imageLoader = remember(context) { ZagrosHttpClient.imageLoader(context) }
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(posterUrl)
+                        .build(),
+                    imageLoader = imageLoader,
+                    contentDescription = camera.name,
+                    contentScale = if (isSolo && soloFitMode) ContentScale.Fit else ContentScale.Crop,
+                    alpha = if (streamTelemetry.state == StreamConnectionState.OFFLINE) 0.45f else 0.72f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            // Tier 1 (RTSP TCP ?video=h264) → Tier 2 (fMP4 HLS &mp4=h264) → Tier 3 (HTTP fMP4)
+            ZagrosLiveVideoSurface(
+                camera = camera,
+                quality = streamQuality,
+                isSoloFullscreen = isSolo,
+                audioEnabled = soloAudioEnabled,
+                fitInSolo = soloFitMode,
+                onTelemetryChange = { streamTelemetry = it },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
-        // Offline or Connecting center overlay
-        if (!camera.online) {
+        // Center Connecting / Offline Overlay
+        if (!camera.isLiveStream && !camera.online) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -303,35 +302,45 @@ fun LiveTile(
                     fontSize = 12.sp,
                 )
             }
-        } else if (camera.isLiveStream && remoteBitmap == null) {
+        } else if (camera.isLiveStream && !streamTelemetry.firstFrameRendered) {
             Column(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (remoteStatus == RemoteStreamStatus.Connecting) {
+                if (streamTelemetry.state == StreamConnectionState.CONNECTING) {
                     CircularProgressIndicator(
-                        color = VmsColors.PrimaryBright,
+                        color = VmsColors.Primary,
                         strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(28.dp),
                     )
                     Text(
-                        text = "Connecting live stream…",
+                        text = when (streamTelemetry.activeTier) {
+                            com.example.vms.network.StreamTier.RTSP -> "Connecting RTSP…"
+                            com.example.vms.network.StreamTier.HLS_FMP4 -> "Switching to fMP4 HLS…"
+                            com.example.vms.network.StreamTier.HTTP_FMP4 -> "Switching to HTTP fMP4…"
+                        },
                         color = VmsColors.OnSurface,
                         fontFamily = SansFontFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
                     )
-                } else {
+                } else if (streamTelemetry.state == StreamConnectionState.OFFLINE) {
                     Icon(
                         imageVector = Icons.Rounded.WifiOff,
                         contentDescription = "Stream offline",
-                        tint = VmsColors.Warning,
-                        modifier = Modifier.size(28.dp),
+                        tint = VmsColors.PrimaryBright,
+                        modifier = Modifier.size(26.dp),
                     )
+                    val countdown = streamTelemetry.retryCountdownSec
                     Text(
-                        text = "Stream offline · Auto-reconnecting",
-                        color = VmsColors.OnSurfaceVariant,
+                        text = if (countdown != null) "Stream offline · Retrying in ${countdown}s" else "Stream offline · Auto-reconnecting",
+                        color = VmsColors.OnPrimaryContainer,
                         fontFamily = SansFontFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
@@ -339,7 +348,7 @@ fun LiveTile(
                     camera.ip?.let { ip ->
                         Text(
                             text = ip,
-                            color = VmsColors.OnSurfaceVariant.copy(alpha = 0.7f),
+                            color = VmsColors.OnSurfaceVariant,
                             fontFamily = MonoFontFamily,
                             fontSize = 11.sp,
                         )
@@ -348,26 +357,30 @@ fun LiveTile(
             }
         }
 
-        // Top & Bottom Scrims
+        // Top & Bottom Scrims (M-DIS Section 6.2: 68dp top scrim rgba(9,9,12,0.84) → 0.42 → transparent)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
+                .height(68.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent),
+                        colorStops = arrayOf(
+                            0.0f to Color(0xD609090C),
+                            0.55f to Color(0x6B09090C),
+                            1.0f to Color.Transparent,
+                        ),
                     ),
                 ),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(52.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                        colors = listOf(Color.Transparent, Color(0xB809090C)),
                     ),
                 ),
         )
@@ -391,8 +404,9 @@ fun LiveTile(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         val dotColor = when {
-                            !camera.online -> VmsColors.Primary
-                            camera.isLiveStream && remoteStatus != RemoteStreamStatus.Live -> VmsColors.Warning
+                            !camera.isLiveStream && !camera.online -> VmsColors.Primary
+                            camera.isLiveStream && streamTelemetry.state == StreamConnectionState.OFFLINE -> VmsColors.Primary
+                            camera.isLiveStream && streamTelemetry.state == StreamConnectionState.CONNECTING -> VmsColors.Warning
                             else -> VmsColors.Emerald400
                         }
                         Box(
@@ -405,8 +419,8 @@ fun LiveTile(
                             text = camera.name,
                             color = Color.White,
                             fontFamily = DisplayFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = if (isSolo) 16.sp else 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isSolo) 16.sp else 14.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -428,16 +442,17 @@ fun LiveTile(
                         }
                     }
 
-                    val resText = if (isSolo) {
-                        "${camera.resolution} · ${streamQuality.label.uppercase(Locale.US)}"
+                    // Single-line tabular telemetry bar (M-DIS Section 6.2)
+                    val telemetryLine = if (isSolo) {
+                        "$liveSoloDateTime · ${String.format(Locale.US, "%.1f", displayMbps)} Mbps · $displayResolution · MAIN"
                     } else {
-                        LiveEngine.formatCompactResolution(camera.resolution)
+                        "$liveClock · ${String.format(Locale.US, "%.1f", displayMbps)} Mbps · $displayResolution"
                     }
                     Text(
-                        text = "$liveClock · ${String.format(Locale.US, "%.1f", mbps)} Mbps · $resText",
-                        color = Color.White.copy(alpha = 0.78f),
+                        text = telemetryLine,
+                        color = Color(0xFFD4D4DF),
                         fontFamily = MonoFontFamily,
-                        fontSize = if (isSolo) 12.sp else 10.sp,
+                        fontSize = if (isSolo) 12.sp else 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -447,37 +462,93 @@ fun LiveTile(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    val statusBadgeText = when {
-                        !camera.online -> "OFFLINE"
-                        camera.isLiveStream && remoteStatus == RemoteStreamStatus.Live -> "LIVE · RTC"
-                        camera.isLiveStream && remoteStatus == RemoteStreamStatus.Connecting -> "SYNC"
-                        camera.isLiveStream -> "OFFLINE"
-                        else -> "LIVE · RTC"
-                    }
-                    val statusBg = when (statusBadgeText) {
-                        "OFFLINE" -> VmsColors.PrimaryContainer.copy(alpha = 0.85f)
-                        "SYNC" -> VmsColors.WarningContainer.copy(alpha = 0.85f)
-                        else -> Color.Black.copy(alpha = 0.62f)
-                    }
-                    val statusFg = when (statusBadgeText) {
-                        "OFFLINE" -> VmsColors.OnPrimaryContainer
-                        "SYNC" -> VmsColors.OnWarningContainer
-                        else -> VmsColors.Emerald400
-                    }
+                    // Exact M-DIS Section 2.4 & 6.2 Status Badge
+                    val badgeStyle = resolveStatusBadgeStyle(camera, streamTelemetry.state)
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(statusBg)
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(99.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .clip(CircleShape)
+                            .background(badgeStyle.bg)
+                            .border(1.dp, badgeStyle.border, CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
                     ) {
                         Text(
-                            text = statusBadgeText,
-                            color = statusFg,
+                            text = badgeStyle.label,
+                            color = badgeStyle.fg,
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                         )
+                    }
+
+                    // Solo Fullscreen Controls: AAC Audio Toggle (Dev-Hall 2) + Fit/Fill Aspect Toggle
+                    if (isSolo && camera.isLiveStream) {
+                        if (camera.hasAacAudio) {
+                            Row(
+                                modifier = Modifier
+                                    .tvFocusable(
+                                        cornerRadius = 99.dp,
+                                        style = TvFocusStyle.Subtle,
+                                        tag = "live_solo_audio_toggle",
+                                        onClick = onToggleSoloAudio,
+                                    )
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (soloAudioEnabled) Color(0x3810B981) else Color.Black.copy(alpha = 0.65f),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (soloAudioEnabled) Color(0x8C34D399) else Color.White.copy(alpha = 0.16f),
+                                        CircleShape,
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (soloAudioEnabled) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                    contentDescription = if (soloAudioEnabled) "Mute AAC audio" else "Unmute AAC audio",
+                                    tint = if (soloAudioEnabled) VmsColors.Emerald300 else Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (soloAudioEnabled) "AAC" else "MUTE",
+                                    color = if (soloAudioEnabled) VmsColors.Emerald300 else Color.White,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .tvFocusable(
+                                    cornerRadius = 99.dp,
+                                    style = TvFocusStyle.Subtle,
+                                    tag = "live_solo_fit_toggle",
+                                    onClick = onToggleSoloFitMode,
+                                )
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AspectRatio,
+                                contentDescription = "Toggle Fit or Fill aspect ratio",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = if (soloFitMode) "FIT" else "FILL",
+                                color = Color.White,
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                            )
+                        }
                     }
 
                     if (!isSolo) {
@@ -512,13 +583,13 @@ fun LiveTile(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(99.dp))
+                    .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.72f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(99.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = if (isSolo) "OK / Back · Exit Solo" else "OK · Fullscreen Solo",
+                    text = if (isSolo) "OK / Back · Exit Solo (2×3 Grid)" else "OK · Solo Main HD",
                     color = Color.White,
                     fontFamily = MonoFontFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -535,5 +606,72 @@ fun LiveTile(
                     .background(Color.White.copy(alpha = 0.72f)),
             )
         }
+    }
+}
+
+private data class StatusBadgeStyle(
+    val label: String,
+    val bg: Color,
+    val border: Color,
+    val fg: Color,
+)
+
+private fun resolveStatusBadgeStyle(
+    camera: LiveCamera,
+    streamState: StreamConnectionState,
+): StatusBadgeStyle {
+    if (!camera.isLiveStream) {
+        return if (!camera.online) {
+            StatusBadgeStyle(
+                label = "OFFLINE",
+                bg = Color(0x3DEF3A47),
+                border = Color(0x8CEF3A47),
+                fg = VmsColors.OnPrimaryContainer,
+            )
+        } else {
+            StatusBadgeStyle(
+                label = "LIVE · RTSP",
+                bg = Color(0x3810B981),
+                border = Color(0x8C34D399),
+                fg = VmsColors.Emerald300,
+            )
+        }
+    }
+
+    return when (streamState) {
+        StreamConnectionState.LIVE_RTSP -> StatusBadgeStyle(
+            label = "LIVE · RTSP",
+            bg = Color(0x3810B981),
+            border = Color(0x8C34D399),
+            fg = VmsColors.Emerald300,
+        )
+
+        StreamConnectionState.LIVE_HLS -> StatusBadgeStyle(
+            label = "LIVE · HLS",
+            bg = Color(0x380EA5E9),
+            border = Color(0x8C38BDF8),
+            fg = VmsColors.Sky300,
+        )
+
+        StreamConnectionState.LIVE_MP4 -> StatusBadgeStyle(
+            label = "LIVE · MP4",
+            bg = Color(0x380EA5E9),
+            border = Color(0x8C38BDF8),
+            fg = VmsColors.Sky300,
+        )
+
+        StreamConnectionState.CONNECTING -> StatusBadgeStyle(
+            label = "CONNECTING",
+            bg = Color(0x33F5A623),
+            border = Color(0x8CF5A623),
+            fg = Color(0xFFFDE68A),
+        )
+
+        StreamConnectionState.OFFLINE -> StatusBadgeStyle(
+            label = "OFFLINE",
+            bg = Color(0x3DEF3A47),
+            border = Color(0x8CEF3A47),
+            fg = VmsColors.OnPrimaryContainer,
+        )
     }
 }

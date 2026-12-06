@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -48,10 +50,12 @@ import com.example.vms.VmsViewModel
 import com.example.vms.live.LiveEngine
 import com.example.vms.live.LiveFormation
 import com.example.vms.live.LivePanelView
+import com.example.vms.live.StreamQuality
 import com.example.vms.ui.common.TvFocusStyle
 import com.example.vms.ui.common.VmsToastPill
 import com.example.vms.ui.common.tvFocusable
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @Composable
 fun LiveView(
@@ -59,9 +63,18 @@ fun LiveView(
     vm: VmsViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val formation = remember(state.formationId) { LiveEngine.getFormation(state.formationId) }
     val unreadAiCount = remember(state.aiEvents) { state.aiEvents.count { !it.read } }
     val camerasById = remember(state.cameras) { state.cameras.associateBy { it.id } }
+
+    // Runtime Online Status Sync (M-DIS Section 3.2): poll /api/streams on entry and every 15s
+    LaunchedEffect(Unit) {
+        while (true) {
+            vm.syncZagrosStreamsStatus(context)
+            delay(15_000L)
+        }
+    }
 
     Row(
         modifier = modifier
@@ -111,17 +124,17 @@ fun LiveView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(60.dp)
                             .background(VmsColors.SurfaceLow.copy(alpha = 0.84f))
                             .border(width = 1.dp, color = VmsColors.OutlineVariant.copy(alpha = 0.55f))
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        // Left: Panel Collapse/Expand Button
+                        // Left: Panel Collapse/Expand Button + Live Clock
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (!state.fullscreen) {
                                 HeaderIconButton(
@@ -131,6 +144,13 @@ fun LiveView(
                                     onClick = vm::toggleLivePanel,
                                 )
                             }
+                            Text(
+                                text = state.liveClock,
+                                color = VmsColors.OnSurfaceVariant,
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
                         }
 
                         // Center: Schedule Stop Pill (when a schedule is running)
@@ -167,11 +187,51 @@ fun LiveView(
                             }
                         }
 
-                        // Right: AI, PTZ, Snapshot, Fullscreen
+                        // Right: Stream Quality (SUB/MAIN), AI, PTZ, Snapshot, Fullscreen
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            // Grid Stream Quality Toggle (SUB default for MediaCodec safety; MAIN for Shield/flagship TV)
+                            val isMainQuality = state.streamQuality == StreamQuality.Main
+                            Row(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .tvFocusable(
+                                        cornerRadius = 12.dp,
+                                        style = TvFocusStyle.Subtle,
+                                        tag = "live_header_stream_quality",
+                                        onClick = vm::toggleLiveStreamQuality,
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isMainQuality) VmsColors.PrimaryContainer else VmsColors.SurfaceContainer,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isMainQuality) VmsColors.Primary else VmsColors.OutlineVariant,
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = "GRID",
+                                    color = VmsColors.OnSurfaceVariant,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                )
+                                Text(
+                                    text = if (isMainQuality) "MAIN" else "SUB",
+                                    color = if (isMainQuality) VmsColors.OnPrimaryContainer else VmsColors.Emerald300,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                )
+                            }
+
                             // AI Button with unread count badge
                             Row(
                                 modifier = Modifier
@@ -285,12 +345,12 @@ fun LiveView(
                     }
                 }
 
-                // Video Wall Grid or Solo Camera
+                // Video Wall Grid (8dp padding & 8dp gap per M-DIS 6.2) or Solo Fullscreen Camera (0dp padding, auto-upgrades to Main & disposes other 5 players)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(if (state.soloSlotIdx != null) 8.dp else 12.dp),
+                        .padding(if (state.soloSlotIdx != null) 0.dp else 8.dp),
                 ) {
                     val soloIdx = state.soloSlotIdx
                     if (soloIdx != null) {
@@ -305,8 +365,13 @@ fun LiveView(
                             snapshotFlash = state.snapshotFlash,
                             streamQuality = state.streamQuality,
                             liveClock = state.liveClock,
+                            liveSoloDateTime = state.liveSoloDateTime,
                             bandwidthTick = state.bandwidthTick,
                             ptzState = cam?.id?.let { state.ptzStates[it] },
+                            soloAudioEnabled = state.soloAudioEnabled,
+                            soloFitMode = state.soloFitMode,
+                            onToggleSoloAudio = vm::toggleSoloAudio,
+                            onToggleSoloFitMode = vm::toggleSoloFitMode,
                             onClickSlot = { vm.toggleLiveSolo(soloIdx) },
                             onRemoveSlot = { vm.removeLiveSlot(soloIdx) },
                             modifier = Modifier.fillMaxSize(),
@@ -314,7 +379,7 @@ fun LiveView(
                     } else {
                         LiveFormationGrid(
                             formation = formation,
-                            gap = 10.dp,
+                            gap = 8.dp,
                             modifier = Modifier.fillMaxSize(),
                         ) { cellIdx ->
                             val camId = state.slots.getOrNull(cellIdx)
@@ -328,8 +393,13 @@ fun LiveView(
                                 snapshotFlash = state.snapshotFlash,
                                 streamQuality = state.streamQuality,
                                 liveClock = state.liveClock,
+                                liveSoloDateTime = state.liveSoloDateTime,
                                 bandwidthTick = state.bandwidthTick,
                                 ptzState = cam?.id?.let { state.ptzStates[it] },
+                                soloAudioEnabled = false,
+                                soloFitMode = false,
+                                onToggleSoloAudio = {},
+                                onToggleSoloFitMode = {},
                                 onClickSlot = {
                                     if (cam == null) vm.clickEmptyLiveSlot(cellIdx)
                                     else vm.toggleLiveSolo(cellIdx)

@@ -96,12 +96,30 @@ object LiveEngine {
             resolution.startsWith("3840") -> "4K"
             resolution.startsWith("2560") || resolution.startsWith("2688") -> "2K"
             resolution.startsWith("1920") -> "1080p"
+            resolution.startsWith("1280") -> "720p"
             else -> resolution
+        }
+    }
+
+    fun formatResolutionFromSize(width: Int, height: Int, isSolo: Boolean): String? {
+        if (width <= 0 || height <= 0) return null
+        if (isSolo) return "${width}×${height}"
+        return when {
+            width >= 3840 -> "4K"
+            width >= 2560 -> "2K"
+            width >= 1920 -> "1080p"
+            width >= 1280 -> "720p"
+            else -> "SD"
         }
     }
 
     fun formatLiveClock(nowMs: Long = System.currentTimeMillis()): String {
         val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+        return fmt.format(Date(nowMs))
+    }
+
+    fun formatSoloDateTime(nowMs: Long = System.currentTimeMillis()): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         return fmt.format(Date(nowMs))
     }
 

@@ -4,6 +4,7 @@ import com.example.R
 
 object LiveData {
     const val ZAGROS_SERVER_BASE = "https://zagros.prod.didenegar.local"
+    const val ZAGROS_RTSP_BASE = "rtsp://zagros.prod.didenegar.local:8554"
 
     private fun makeUniformCells(cols: Int, rows: Int): List<FormationCell> = buildList {
         for (r in 1..rows) {
@@ -93,6 +94,7 @@ object LiveData {
             ip = "192.168.2.95",
             isLiveStream = true,
             online = true,
+            hasAacAudio = true,
             ptz = false,
             favourite = true,
             recent = true,
@@ -192,13 +194,13 @@ object LiveData {
             rtspUrl = "rtsp://zagros.prod.didenegar.local:8554/004144f6-d2c2-11f1-956e-02420a00020b",
             ip = "192.168.2.93",
             isLiveStream = true,
-            online = false,
+            online = true,
             ptz = false,
             favourite = false,
             recent = false,
-            baseMbps = 0.0,
+            baseMbps = 3.1,
             resolution = "1920×1080",
-            fps = 0,
+            fps = 25,
         ),
         LiveCamera(
             id = "dn-71",
@@ -234,13 +236,13 @@ object LiveData {
             rtspUrl = "rtsp://zagros.prod.didenegar.local:8554/2d698394-b483-11ef-9d21-50ebf6ba5f1d",
             ip = "192.168.2.97",
             isLiveStream = true,
-            online = false,
+            online = true,
             ptz = false,
             favourite = false,
             recent = false,
-            baseMbps = 0.0,
+            baseMbps = 3.2,
             resolution = "1920×1080",
-            fps = 0,
+            fps = 25,
         ),
         LiveCamera(
             id = "dn-87",

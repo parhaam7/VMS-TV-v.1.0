@@ -493,7 +493,7 @@ private fun ColumnScope.SourcesView(
                     }
                     if (cam.isLiveStream) {
                         MiniBadge(
-                            text = if (cam.online) "RTC" else "OFF",
+                            text = if (cam.online) "RTSP" else "OFF",
                             bg = if (cam.online) VmsColors.Emerald500.copy(alpha = 0.18f) else VmsColors.SurfaceHighest,
                             fg = if (cam.online) VmsColors.Emerald300 else VmsColors.OnSurfaceVariant,
                         )
